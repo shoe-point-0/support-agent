@@ -1,0 +1,350 @@
+"""Engineer node for the STANDARD bug-fix path.
+
+Searches logs, generates hypothesis/plan, creates Jira ticket and PR.
+Uses dependency injection for all external calls (LLM, tools).
+"""
+
+import re
+import uuid
+from typing import Any, Protocol
+
+from pydantic import BaseModel, Field
+
+from agent.state import AgentState
+
+
+class AnalysisResult(BaseModel):
+    """Structured output from the engineer LLM."""
+
+    hypothesis: str = Field(description="Root cause hypothesis based on logs")
+    plan: str = Field(description="Proposed fix plan")
+    log_query: str = Field(description="Search query used for logs")
+    fix_summary: str = Field(description="One-line summary of the fix for PR title")
+
+
+ENGINEER_SYSTEM_PROMPT = """You are a senior engineer analyzing a bug report.
+
+Given the user's issue description and any log snippets, provide:
+1. A hypothesis about the root cause
+2. A plan to fix it
+3. A search query that would find relevant logs
+4. A one-line summary for the PR title
+
+Keep responses concise and actionable. Focus on what the logs reveal."""
+
+
+class LLMClient(Protocol):
+    """Protocol for LLM structured output calls."""
+
+    def analyze(self, system_prompt: str, user_message: str) -> AnalysisResult: ...
+
+
+class OpenAIEngineerClient:
+    """Default engineer client using OpenAI with structured output."""
+
+    def __init__(self, model: str | None = None):
+        if model is None:
+            from config import get_settings
+            model = get_settings().openai_model
+        self.model = model
+        self._client: Any = None
+
+    @property
+    def client(self) -> Any:
+        if self._client is None:
+            from openai import OpenAI
+            from config import get_settings
+
+            self._client = OpenAI(api_key=get_settings().openai_api_key)
+        return self._client
+
+    def analyze(self, system_prompt: str, user_message: str) -> AnalysisResult:
+        """Call OpenAI with structured output."""
+        response = self.client.beta.chat.completions.parse(
+            model=self.model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_message},
+            ],
+            response_format=AnalysisResult,
+        )
+        result = response.choices[0].message.parsed
+        if result is None:
+            raise ValueError("Failed to parse analysis response")
+        return result
+
+
+class LogSearcher(Protocol):
+    """Protocol for log search operations."""
+
+    def search(self, query: str) -> dict[str, Any]: ...
+
+
+class JiraCreator(Protocol):
+    """Protocol for Jira ticket creation."""
+
+    def create(self, summary: str, description: str) -> dict[str, Any]: ...
+
+
+class PRCreator(Protocol):
+    """Protocol for PR creation."""
+
+    def create(self, title: str, description: str, branch: str) -> dict[str, Any]: ...
+
+
+class DefaultLogSearcher:
+    """Default log searcher using the logs tool."""
+
+    def search(self, query: str) -> dict[str, Any]:
+        from tools.logs import search_logs
+
+        return search_logs(query)
+
+
+class DefaultJiraCreator:
+    """Default Jira creator using the jira tool."""
+
+    def create(self, summary: str, description: str) -> dict[str, Any]:
+        from config import get_settings
+        from tools.jira import create_jira_ticket
+
+        project = get_settings().jira_project
+        return create_jira_ticket(summary, description, project=project)
+
+
+class DefaultPRCreator:
+    """Default PR creator using git_ops and bitbucket tools.
+    
+    Falls back to local file creation if git repos aren't mounted.
+    """
+
+    def __init__(self, repo_name: str | None = None):
+        from tools.git_ops import list_repos
+        repos_result = list_repos()
+        repos = repos_result.get("repos", [])
+        self.repo_name = repo_name or (repos[0] if repos else None)
+        self.has_repos = bool(repos)
+
+    def create(self, title: str, description: str, branch: str) -> dict[str, Any]:
+        from tools.bitbucket import create_pr
+
+        # If no repos mounted, use fallback mode directly
+        if not self.has_repos:
+            return create_pr(
+                title=title,
+                description=description,
+                source_branch=branch,
+                use_fallback=True,
+            )
+
+        from tools.git_ops import commit_and_push, create_branch, write_fix_file
+
+        # Create branch
+        branch_result = create_branch(self.repo_name, branch)
+        if not branch_result.get("ok"):
+            # Fall back to local file if git operations fail
+            return create_pr(
+                title=title,
+                description=description,
+                source_branch=branch,
+                use_fallback=True,
+            )
+
+        # Write a fix file (markdown per AGENTS.md - we don't fix real code)
+        fix_content = f"""# Bug Fix Notes
+
+## Issue
+{title}
+
+## Description
+{description}
+
+## Status
+This fix was generated by the support agent.
+"""
+        file_result = write_fix_file(
+            self.repo_name, f"docs/fixes/{branch}.md", fix_content
+        )
+        if not file_result.get("ok"):
+            return create_pr(
+                title=title,
+                description=description,
+                source_branch=branch,
+                use_fallback=True,
+            )
+
+        # Commit and push
+        commit_result = commit_and_push(
+            self.repo_name, f"fix: {title}", branch
+        )
+        if not commit_result.get("ok"):
+            return create_pr(
+                title=title,
+                description=description,
+                source_branch=branch,
+                use_fallback=True,
+            )
+
+        # Create PR via API
+        return create_pr(
+            title=title,
+            description=description,
+            source_branch=branch,
+        )
+
+
+def _generate_branch_name(summary: str) -> str:
+    """Generate a git branch name from the fix summary."""
+    # Sanitize: lowercase, replace spaces with hyphens, remove special chars
+    clean = re.sub(r"[^a-z0-9\s-]", "", summary.lower())
+    clean = re.sub(r"\s+", "-", clean.strip())
+    clean = clean[:40]  # Limit length
+    short_id = uuid.uuid4().hex[:6]
+    return f"fix/{clean}-{short_id}"
+
+
+def engineer_fix(
+    state: AgentState,
+    llm_client: LLMClient | None = None,
+    log_searcher: LogSearcher | None = None,
+    jira_creator: JiraCreator | None = None,
+    pr_creator: PRCreator | None = None,
+    system_prompt: str | None = None,
+) -> AgentState:
+    """Engineer node: analyzes issue, searches logs, creates Jira and PR.
+
+    Args:
+        state: Current agent state with user_input and triage_type
+        llm_client: Optional LLM client for testing
+        log_searcher: Optional log searcher for testing
+        jira_creator: Optional Jira creator for testing
+        pr_creator: Optional PR creator for testing
+        system_prompt: Optional custom system prompt
+
+    Returns:
+        Updated state with hypothesis, plan, jira_key, pr_url, and tools_called
+    """
+    user_input = state.get("user_input", "")
+    tools_called = list(state.get("tools_called", []))
+
+    # Initialize clients
+    llm = llm_client or OpenAIEngineerClient()
+    logs = log_searcher or DefaultLogSearcher()
+    jira = jira_creator or DefaultJiraCreator()
+    pr = pr_creator or DefaultPRCreator()
+    prompt = system_prompt or ENGINEER_SYSTEM_PROMPT
+
+    errors: list[str] = list(state.get("errors", []))
+
+    try:
+        # Step 1: Initial LLM analysis to get log query
+        analysis = llm.analyze(prompt, f"User report: {user_input}")
+        tools_called.append("analyze_issue")
+
+        # Step 2: Search logs
+        log_result = logs.search(analysis.log_query)
+        tools_called.append("search_logs")
+
+        log_snippets = ""
+        if log_result.get("ok"):
+            matches = log_result.get("matches", [])
+            log_snippets = "\n".join(matches) if matches else "No matching logs found"
+        else:
+            log_snippets = f"Log search failed: {log_result.get('error', 'unknown')}"
+            errors.append(log_result.get("error", "Log search failed"))
+
+        # Step 3: Refined analysis with logs
+        refined_prompt = f"""User report: {user_input}
+
+Log snippets:
+{log_snippets}
+
+Based on the logs, refine your hypothesis and plan."""
+
+        refined = llm.analyze(prompt, refined_prompt)
+
+        # Step 4: Create Jira ticket
+        jira_summary = f"[Agent] {refined.fix_summary}"
+        jira_description = f"""⚠️ **TESTING (please ignore)** - This ticket was auto-generated by the support agent PoC.
+
+## User Report
+{user_input}
+
+## Hypothesis
+{refined.hypothesis}
+
+## Plan
+{refined.plan}
+
+## Relevant Logs
+```
+{log_snippets}
+```
+"""
+        jira_result = jira.create(jira_summary, jira_description)
+        tools_called.append("create_jira_ticket")
+
+        jira_key = ""
+        if jira_result.get("ok"):
+            jira_key = jira_result.get("key", "")
+            # Log the created artifact
+            from tools.artifact_log import log_jira_ticket
+            log_jira_ticket(jira_key, jira_result.get("url", ""), jira_summary)
+        else:
+            errors.append(jira_result.get("error", "Jira creation failed"))
+
+        # Step 5: Create PR
+        branch_name = _generate_branch_name(refined.fix_summary)
+        pr_title = f"[{jira_key}] {refined.fix_summary}" if jira_key else refined.fix_summary
+        pr_description = f"""⚠️ **TESTING (please ignore)** - This PR was auto-generated by the support agent PoC.
+
+## Linked Issue
+{jira_key}
+
+## Summary
+{refined.fix_summary}
+
+## Changes
+{refined.plan}
+"""
+        pr_result = pr.create(pr_title, pr_description, branch_name)
+        tools_called.append("create_pr")
+
+        pr_url = ""
+        if pr_result.get("ok"):
+            pr_url = pr_result.get("pr_url", "")
+            # Log the created artifact
+            from tools.artifact_log import log_pr
+            is_fallback = "local-fallback" in str(pr_result.get("pr_id", ""))
+            log_pr(pr_result.get("pr_id", ""), pr_url, pr_title, is_fallback)
+        else:
+            errors.append(pr_result.get("error", "PR creation failed"))
+
+        # Build updated state
+        updated_state: AgentState = {
+            **state,
+            "log_query": refined.log_query,
+            "log_snippets": log_snippets,
+            "hypothesis": refined.hypothesis,
+            "plan": refined.plan,
+            "code_change_summary": refined.fix_summary,
+            "jira_key": jira_key,
+            "pr_url": pr_url,
+            "tools_called": tools_called,
+        }
+
+        if errors:
+            updated_state["errors"] = errors
+
+        # Set verification status based on artifacts
+        updated_state["verification_passed"] = bool(jira_key and pr_url)
+
+        return updated_state
+
+    except Exception as e:
+        return {
+            **state,
+            "errors": errors + [f"Engineer error: {e}"],
+            "tools_called": tools_called + ["engineer_fix"],
+            "verification_passed": False,
+        }

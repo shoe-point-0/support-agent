@@ -1,0 +1,70 @@
+version: "3.8"
+
+services:
+  support-agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: support-agent
+    env_file:
+      - .env
+    environment:
+      - APP_ENV=${APP_ENV:-development}
+      - PYTHONUNBUFFERED=1
+      - GIT_SSH_COMMAND=ssh -i ${SSH_KEY_CONTAINER_PATH:-/root/.ssh/id_ed25519} -o StrictHostKeyChecking=no
+      - SSH_KEY_CONTAINER_PATH=${SSH_KEY_CONTAINER_PATH:-/root/.ssh/id_ed25519}
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    volumes:
+      - ./src:/app/src:ro
+      - ./evals:/app/evals:ro
+      - ./data:/app/data
+      - ./scripts:/app/scripts
+      # SSH key for git operations (mount read-only)
+      # Uncomment and set SSH_KEY_PATH in .env:
+      # - ${SSH_KEY_PATH}:/root/.ssh/id_ed25519:ro
+      #
+      # Mount external codebases to /workspaces/<repo-name>
+      # Example for a single repo:
+      # - /path/to/my-service:/workspaces/my-service
+      #
+      # Or use docker-compose.override.yml for local config
+    depends_on:
+      - redis
+    networks:
+      - support-agent-network
+    restart: unless-stopped
+    # DEV MODE: Keep container alive without starting app
+    # command: uv run -m agent.main
+    command: [ "sleep", "infinity" ]
+
+  redis:
+    image: redis:7-alpine
+    container_name: support-agent-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - support-agent-network
+    restart: unless-stopped
+
+  # Optional: Local development tools
+  langsmith-proxy:
+    image: langchain/langsmith-proxy:latest
+    container_name: langsmith-proxy
+    environment:
+      - LANGCHAIN_API_KEY=${LANGCHAIN_API_KEY}
+    ports:
+      - "1984:1984"
+    networks:
+      - support-agent-network
+    profiles:
+      - dev
+
+networks:
+  support-agent-network:
+    driver: bridge
+
+volumes:
+  redis-data:

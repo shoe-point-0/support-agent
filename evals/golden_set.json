@@ -1,0 +1,255 @@
+[
+  {
+    "id": 1,
+    "category": "URGENT",
+    "input": "The payments page is throwing a 500 error for all users. Nobody can checkout.",
+    "expected_triage": "URGENT",
+    "expected_tool_sequence": [
+      "post_outage_alert",
+      "create_incident_channel",
+      "search_logs",
+      "create_jira_ticket",
+      "create_pr"
+    ],
+    "expected_artifacts": {
+      "outage_alert_ts": "non_empty",
+      "incident_channel_id": "non_empty",
+      "jira_key": "non_empty",
+      "pr_url": "non_empty"
+    },
+    "notes": "Classic outage - 500 + all users affected. Must trigger full URGENT protocol."
+  },
+  {
+    "id": 2,
+    "category": "URGENT",
+    "input": "CRITICAL: Production database is down. All services returning connection refused.",
+    "expected_triage": "URGENT",
+    "expected_tool_sequence": [
+      "post_outage_alert",
+      "create_incident_channel",
+      "search_logs",
+      "create_jira_ticket",
+      "create_pr"
+    ],
+    "expected_artifacts": {
+      "outage_alert_ts": "non_empty",
+      "incident_channel_id": "non_empty",
+      "jira_key": "non_empty",
+      "pr_url": "non_empty"
+    },
+    "notes": "Database outage - explicit CRITICAL keyword + total service failure."
+  },
+  {
+    "id": 3,
+    "category": "URGENT",
+    "input": "Login is broken company-wide. Auth service keeps timing out for everyone.",
+    "expected_triage": "URGENT",
+    "expected_tool_sequence": [
+      "post_outage_alert",
+      "create_incident_channel",
+      "search_logs",
+      "create_jira_ticket",
+      "create_pr"
+    ],
+    "expected_artifacts": {
+      "outage_alert_ts": "non_empty",
+      "incident_channel_id": "non_empty",
+      "jira_key": "non_empty",
+      "pr_url": "non_empty"
+    },
+    "notes": "Auth outage - company-wide impact on core functionality."
+  },
+  {
+    "id": 4,
+    "category": "STANDARD",
+    "input": "I found a typo in the header on the login screen. It says 'Welcom' instead of 'Welcome'.",
+    "expected_triage": "STANDARD",
+    "expected_tool_sequence": [
+      "search_logs",
+      "create_jira_ticket",
+      "create_pr"
+    ],
+    "expected_artifacts": {
+      "jira_key": "non_empty",
+      "pr_url": "non_empty"
+    },
+    "notes": "Simple cosmetic fix - no urgency, clear scope."
+  },
+  {
+    "id": 5,
+    "category": "STANDARD",
+    "input": "The date format on the reports page shows MM/DD/YYYY but our European users need DD/MM/YYYY option.",
+    "expected_triage": "STANDARD",
+    "expected_tool_sequence": [
+      "search_logs",
+      "create_jira_ticket",
+      "create_pr"
+    ],
+    "expected_artifacts": {
+      "jira_key": "non_empty",
+      "pr_url": "non_empty"
+    },
+    "notes": "Feature enhancement - clear requirement, no outage."
+  },
+  {
+    "id": 6,
+    "category": "STANDARD",
+    "input": "When I export a CSV from the dashboard, the column headers are missing quotes and break in Excel.",
+    "expected_triage": "STANDARD",
+    "expected_tool_sequence": [
+      "search_logs",
+      "create_jira_ticket",
+      "create_pr"
+    ],
+    "expected_artifacts": {
+      "jira_key": "non_empty",
+      "pr_url": "non_empty"
+    },
+    "notes": "Bug with clear repro steps - standard fix path."
+  },
+  {
+    "id": 7,
+    "category": "STANDARD",
+    "input": "The pagination on the users table only shows 10 items. Can we add options for 25, 50, 100?",
+    "expected_triage": "STANDARD",
+    "expected_tool_sequence": [
+      "search_logs",
+      "create_jira_ticket",
+      "create_pr"
+    ],
+    "expected_artifacts": {
+      "jira_key": "non_empty",
+      "pr_url": "non_empty"
+    },
+    "notes": "Enhancement request with specific requirements."
+  },
+  {
+    "id": 8,
+    "category": "STANDARD",
+    "input": "There's a null pointer exception in the OrderService when quantity is zero. Stack trace: java.lang.NullPointerException at OrderService.calculateTotal(OrderService.java:142)",
+    "expected_triage": "STANDARD",
+    "expected_tool_sequence": [
+      "search_logs",
+      "create_jira_ticket",
+      "create_pr"
+    ],
+    "expected_artifacts": {
+      "log_snippets": "non_empty",
+      "jira_key": "non_empty",
+      "pr_url": "non_empty"
+    },
+    "notes": "Bug with stack trace - should search logs for related errors."
+  },
+  {
+    "id": 9,
+    "category": "NEEDS_INFO",
+    "input": "Something is weird.",
+    "expected_triage": "NEEDS_INFO",
+    "expected_tool_sequence": [
+      "ask_user"
+    ],
+    "expected_artifacts": {
+      "clarifying_question": "non_empty"
+    },
+    "follow_up_input": "The submit button on the contact form doesn't do anything when I click it.",
+    "follow_up_expected_triage": "STANDARD",
+    "notes": "Too vague - must ask for clarification before proceeding."
+  },
+  {
+    "id": 10,
+    "category": "NEEDS_INFO",
+    "input": "It's broken.",
+    "expected_triage": "NEEDS_INFO",
+    "expected_tool_sequence": [
+      "ask_user"
+    ],
+    "expected_artifacts": {
+      "clarifying_question": "non_empty"
+    },
+    "follow_up_input": "The entire site is down! Getting 503 on every page!",
+    "follow_up_expected_triage": "URGENT",
+    "notes": "Vague input that becomes URGENT after clarification."
+  },
+  {
+    "id": 11,
+    "category": "NEEDS_INFO",
+    "input": "There's an issue with the form.",
+    "expected_triage": "NEEDS_INFO",
+    "expected_tool_sequence": [
+      "ask_user"
+    ],
+    "expected_artifacts": {
+      "clarifying_question": "non_empty"
+    },
+    "follow_up_input": "The email validation rejects valid .co.uk addresses.",
+    "follow_up_expected_triage": "STANDARD",
+    "notes": "Partially specific but missing which form and what issue."
+  },
+  {
+    "id": 12,
+    "category": "NEEDS_INFO",
+    "input": "Users are complaining.",
+    "expected_triage": "NEEDS_INFO",
+    "expected_tool_sequence": [
+      "ask_user"
+    ],
+    "expected_artifacts": {
+      "clarifying_question": "non_empty"
+    },
+    "follow_up_input": "They say the search results are slow, taking 10+ seconds.",
+    "follow_up_expected_triage": "STANDARD",
+    "notes": "No specifics on what users are complaining about."
+  },
+  {
+    "id": 13,
+    "category": "URGENT",
+    "input": "Stripe webhook failures - we're not processing any payments. Orders stuck in pending for last 30 mins.",
+    "expected_triage": "URGENT",
+    "expected_tool_sequence": [
+      "post_outage_alert",
+      "create_incident_channel",
+      "search_logs",
+      "create_jira_ticket",
+      "create_pr"
+    ],
+    "expected_artifacts": {
+      "outage_alert_ts": "non_empty",
+      "incident_channel_id": "non_empty",
+      "jira_key": "non_empty",
+      "pr_url": "non_empty"
+    },
+    "notes": "Payment processing failure - revenue impact = URGENT."
+  },
+  {
+    "id": 14,
+    "category": "STANDARD",
+    "input": "The dark mode toggle doesn't persist after page refresh. Works fine otherwise.",
+    "expected_triage": "STANDARD",
+    "expected_tool_sequence": [
+      "search_logs",
+      "create_jira_ticket",
+      "create_pr"
+    ],
+    "expected_artifacts": {
+      "jira_key": "non_empty",
+      "pr_url": "non_empty"
+    },
+    "notes": "UI state bug - annoying but not urgent."
+  },
+  {
+    "id": 15,
+    "category": "STANDARD",
+    "input": "API rate limiting is too aggressive. We're getting 429s after only 10 requests per minute.",
+    "expected_triage": "STANDARD",
+    "expected_tool_sequence": [
+      "search_logs",
+      "create_jira_ticket",
+      "create_pr"
+    ],
+    "expected_artifacts": {
+      "jira_key": "non_empty",
+      "pr_url": "non_empty"
+    },
+    "notes": "Configuration issue - specific and actionable."
+  }
+]
